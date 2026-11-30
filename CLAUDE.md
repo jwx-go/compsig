@@ -2,7 +2,7 @@
 
 ## Overview
 
-This module (`github.com/jwx-go/compsig/v4`) provides post-quantum composite signatures per [draft-ietf-jose-pq-composite-sigs](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/) for `github.com/lestrrat-go/jwx`.
+This module (`github.com/jwx-go/compsig/v4`) provides post-quantum composite signatures per [draft-ietf-jose-pq-composite-sigs-07](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/07/) and [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073) for `github.com/lestrrat-go/jwx`.
 
 Each composite algorithm pairs ML-DSA (FIPS 204) with a traditional signature scheme — ECDSA, Ed25519, or Ed448 — and a JWS verifies only when **both** component signatures verify.
 
@@ -10,15 +10,15 @@ Each composite algorithm pairs ML-DSA (FIPS 204) with a traditional signature sc
 
 ### Composite construction
 
-Per the JOSE draft (inheriting from draft-ietf-lamps-pq-composite-sigs), `M'` is built in two steps and then fed to both component signers:
+Per RFC 10073 §3.2 (which draft-07 §4 defers to), `M'` is built once as raw bytes and fed to both component signers:
 
 ```
-Step 1:  M' := Prefix || Label || 0x00 || PH(M)
-Step 2:  M' := base64url(M')        // JOSE; COSE would use raw binary
+M' := Prefix || Label || 0x00 || PH(M)      // raw bytes, no encoding step
 
 Prefix = "CompositeAlgorithmSignatures2025"
 Label  = "COMPSIG-..."   (one per algorithm, see params.go)
 PH(M)  = per-algorithm pre-hash (SHA-256, SHA-512, or SHAKE256(64))
+M      = the JWS signing input, ASCII(BASE64URL(header) || '.' || BASE64URL(payload))
 
 ML-DSA component: ML-DSA.Sign(sk_mldsa, M', ctx=Label)   // per-variant context
 Trad component:   trad.Sign(sk_trad, M')                  // empty ctx
@@ -26,9 +26,13 @@ Trad component:   trad.Sign(sk_trad, M')                  // empty ctx
 Composite_Sig := MLDSA_Sig || Traditional_Sig
 ```
 
-Step 2 is the JOSE-specific `Encode(M')`: the raw vector from step 1 is re-encoded as unpadded base64url ASCII, and those ASCII bytes — not the raw vector — are what each component signer receives. `composeMessage` in `message.go` performs both steps. Because ML-DSA signatures are fixed-length, the concatenation in `Composite_Sig` can be split unambiguously at `mldsaSigSize`.
+`composeMessage` in `message.go` builds the raw `M'`. Do NOT add a base64url step: drafts -00 to -02 had one, but -03 onward and RFC 10073 sign the raw bytes, and the draft-07 Appendix A.1 vectors verify only over raw `M'`. compsig v4.0.x and earlier did base64url-encode it and so never interoperated. `composeLegacyMessage` produces that old form for the opt-in legacy verifier only (see below). Because ML-DSA signatures are fixed-length, the concatenation in `Composite_Sig` can be split unambiguously at `mldsaSigSize`.
 
-The ML-DSA component receives `ctx=Label` (the per-variant domain separator from Table 4 of the draft), which is mandatory for interop. The traditional component uses an empty context per the draft's `ctx=""` rule.
+The ML-DSA component receives `ctx=Label` (the per-variant domain separator), which is mandatory for interop. The traditional component uses no context.
+
+### Legacy verification (opt-in)
+
+Verification tries raw `M'` first. When enabled, a failed signature is re-checked against `base64url(M')`, both components under the same form. Enable per key with `(*PublicKey).AllowLegacyBase64URL()` or process-wide with `SetLegacyBase64URLVerification(true)` (the only option for `jwk.Key` verification keys). Off by default. Signing never produces the legacy form. The forms cannot be confused because raw `M'` contains a `0x00` byte, which is not in the base64url alphabet.
 
 ### ECDSA encoding quirk
 
@@ -37,18 +41,20 @@ The draft defers ECDSA signature serialization to LAMPS, which uses ASN.1 DER-en
 ### JWK Key Type: AKP
 
 - `kty`: `"AKP"`
-- `alg`: one of the six composite algorithm names (REQUIRED)
+- `alg`: one of the seven composite algorithm names (REQUIRED)
 - `pub`: base64url of `mldsa_pub || traditional_pub`
-- `priv`: base64url of `mldsa_32byte_seed || traditional_priv` (private keys only)
+- `priv`: base64url of `mldsa_32byte_seed || traditional_priv` (private keys only). For ECDSA, `traditional_priv` is a DER `ECPrivateKey` (51 bytes P-256, 64 bytes P-384, draft-07 §4.2.2); Ed25519/Ed448 are the raw seed. `NewPrivateKey` also still accepts the older raw scalar form (32/48 bytes); the total length tells the two apart. `MarshalBinary` keeps emitting the raw scalar; `MarshalDraftBinary` emits the draft form and is what JWK import writes.
+
+Algorithms: draft-07 Table 4 lists ML-DSA-44-ES256, ML-DSA-65-ES256, ML-DSA-65-ES384, ML-DSA-87-ES384 and ML-DSA-44-Ed25519. ML-DSA-65-Ed25519 and ML-DSA-87-Ed448 are not in draft-07; they remain registered but are marked Deprecated.
 
 ### Registration Points
 
 | JWX Package | Registration Function | Purpose |
 |-------------|----------------------|---------|
-| `jwa` | `RegisterSignatureAlgorithm()` | Register 6 composite algorithms |
+| `jwa` | `RegisterSignatureAlgorithm()` | Register 7 composite algorithms |
 | `jwk` | `RegisterKeyImporter()` | `*compsig.PrivateKey`/`*compsig.PublicKey` → `jwk.Key` |
 | `jwk` | `RegisterKeyExporter()` | `jwk.Key` → `*compsig.PrivateKey`/`*compsig.PublicKey`, one registration per alg (KeyKind `"AKP:<alg>"`) |
-| `dsig` | `RegisterAlgorithm()` | 6 dsig Custom family entries |
+| `dsig` | `RegisterAlgorithm()` | 7 dsig Custom family entries |
 | `jwsbb` | `RegisterDsigAlgorithm()` | JWS alg name → dsig alg name |
 | `jws` | `RegisterSigner()` / `RegisterVerifier()` | JWK-unwrapping wrappers |
 | `jws` | `RegisterAlgorithmForKeyType()` | Associate composite algs with AKP |
@@ -88,7 +94,7 @@ Two requirements in `go.mod` carry a floor that Go 1.27 needs. Both were pseudo-
 |------|---------|
 | `compsig.go` | Package doc, algorithm accessor functions, `init()` registration |
 | `params.go` | Per-algorithm parameter table (label, pre-hash, sizes, component handlers) |
-| `message.go` | `composeMessage()` and pre-hash implementations |
+| `message.go` | `composeMessage()` (raw `M'`), `composeLegacyMessage()`, legacy-verification switch |
 | `keys.go` | `PrivateKey`/`PublicKey` raw types, `GenerateKey`, marshalers |
 | `signer.go` | `jws.Signer` wrapper (unwraps JWK, delegates to dsig) |
 | `verifier.go` | `jws.Verifier` wrapper (unwraps JWK, delegates to dsig) |
@@ -96,7 +102,9 @@ Two requirements in `go.mod` carry a floor that Go 1.27 needs. Both were pseudo-
 | `jwk.go` | Key importers / exporters |
 | `mldsakey_go127.go` | Picks the key and options types the registered ML-DSA implementation expects (`//go:build go1.27`) |
 | `mldsakey_pre_go127.go` | Go 1.26 counterpart, where only the filippo implementation can be registered |
-| `compsig_test.go` | Round-trip tests (6 variants) |
+| `compsig_test.go` | Round-trip tests (7 variants) |
+| `kat_test.go`, `draft07_kat_test.go` | Raw `M'` KATs and verification of the draft-07 Appendix A.1 vectors in `testdata/draft07_appendix_a1.json` |
+| `legacy_test.go` | Opt-in legacy `base64url(M')` verification |
 
 ## Build / Test
 

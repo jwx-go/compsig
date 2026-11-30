@@ -1,6 +1,29 @@
 Changes
 =======
 
+v4.1.0 (unreleased)
+  * Breaking wire-format change: implement draft-ietf-jose-pq-composite-sigs-07
+    and RFC 10073. Both component signatures now cover the raw message
+    representative M' = Prefix || Label || 0x00 || PH(M). v4.0.6 and earlier
+    signed base64url(M'), so they never verified the draft's Appendix A.1
+    vectors. Signatures from v4.0.6 and earlier no longer verify by default,
+    and signatures from this version do not verify under v4.0.6 and earlier.
+    The alg names are unchanged, so the failure shows only as an invalid
+    signature.
+  * Add opt-in legacy verification for tokens issued by v4.0.6 and earlier:
+    PublicKey.AllowLegacyBase64URL (one key) and
+    SetLegacyBase64URLVerification (process-wide, required for jwk.Key
+    verification keys). Off by default. Signing always produces the raw form.
+  * NewPrivateKey accepts the draft-07 ECDSA private key, a DER ECPrivateKey
+    (51 bytes P-256, 64 bytes P-384), as well as the raw scalar. The length
+    tells them apart. PrivateKey.MarshalBinary is unchanged and still emits
+    the raw scalar; new PrivateKey.MarshalDraftBinary emits the draft form.
+    JWKs imported from a *PrivateKey now carry the draft form in "priv"; JWKs
+    with the raw form still load.
+  * Add ML-DSA-65-ES384 (MLDSA65ES384).
+  * Deprecate ML-DSA-65-Ed25519 and ML-DSA-87-Ed448, which draft-07 no longer
+    lists. They remain registered.
+
 v4.0.6 29 September 2026
   * Require `filippo.io/mldsa` v1.0.0 and `github.com/jwx-go/mldsa/v4`
     v4.0.6. `filippo.io/mldsa` v1.0.0 passes `mldsa.Parameters` by value
