@@ -1,7 +1,7 @@
 Changes
 =======
 
-v4.1.0 (unreleased)
+v4.1.0 1 December 2026
   * Breaking wire-format change: implement draft-ietf-jose-pq-composite-sigs-07
     and RFC 10073. Both component signatures now cover the raw message
     representative M' = Prefix || Label || 0x00 || PH(M). v4.0.6 and earlier
