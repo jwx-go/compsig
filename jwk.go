@@ -27,7 +27,8 @@ func importPrivateKey(raw *PrivateKey) (jwk.Key, error) {
 		return nil, fmt.Errorf(`compsig import priv: %w`, err)
 	}
 
-	privBytes, err := raw.MarshalBinary()
+	// The JWK "priv" field carries the draft-07 SerializePrivateKey form.
+	privBytes, err := raw.MarshalDraftBinary()
 	if err != nil {
 		return nil, fmt.Errorf(`compsig import priv: %w`, err)
 	}

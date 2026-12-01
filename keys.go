@@ -11,9 +11,10 @@ import (
 )
 
 // PrivateKey is a composite private key pairing an ML-DSA private key with a
-// traditional-algorithm private key. The raw form is
-// mldsaSeed (32 bytes) || traditionalPriv (algorithm-specific), matching the
-// "priv" field of the JWK representation.
+// traditional-algorithm private key. MarshalBinary returns
+// mldsaSeed (32 bytes) || traditionalPriv, where an ECDSA traditionalPriv is
+// the raw scalar d. The JWK "priv" field instead uses the draft-07 form, in
+// which an ECDSA key is a DER ECPrivateKey; see MarshalDraftBinary.
 type PrivateKey struct {
 	info  *algInfo
 	mldsa *mldsa.PrivateKey
@@ -27,6 +28,10 @@ type PublicKey struct {
 	info  *algInfo
 	mldsa *mldsa.PublicKey
 	trad  any
+
+	// legacyBase64URL makes Verify also accept signatures over the
+	// v4.0.x and earlier base64url(M') form. See AllowLegacyBase64URL.
+	legacyBase64URL bool
 }
 
 // Algorithm returns the composite algorithm identifier for this key.
@@ -46,14 +51,52 @@ func (sk *PrivateKey) Public() *PublicKey {
 	return &PublicKey{info: sk.info, mldsa: sk.mldsa.PublicKey(), trad: pub}
 }
 
-// MarshalBinary returns the concatenated mldsaSeed || tradPriv encoding used
-// by the JWK "priv" field.
+// AllowLegacyBase64URL returns a copy of pk that, when verifying, also accepts
+// signatures produced by compsig in v4.0.x and earlier, which signed base64url(M')
+// instead of the raw M' that draft-07 and RFC 10073 specify. The raw form is
+// always tried first. Signing is never affected: it always produces raw M'.
+//
+// This only takes effect when pk is passed to jws.Verify as a
+// *compsig.PublicKey. For jwk.Key verification keys use
+// SetLegacyBase64URLVerification instead.
+func (pk *PublicKey) AllowLegacyBase64URL() *PublicKey {
+	cp := *pk
+	cp.legacyBase64URL = true
+	return &cp
+}
+
+// MarshalBinary returns the concatenated mldsaSeed || tradPriv encoding, with
+// an ECDSA tradPriv as the raw scalar d (32 or 48 bytes). This shape is the
+// same as in every earlier release and is NOT the draft-07 form; callers that
+// store this output (for example inside PKCS#8) keep working and keep
+// loading through NewPrivateKey. Use MarshalDraftBinary for the draft-07
+// SerializePrivateKey form.
 func (sk *PrivateKey) MarshalBinary() ([]byte, error) {
 	seed := sk.mldsa.Bytes() // 32-byte seed
 	tradBytes, err := sk.info.trad.marshalPriv(sk.trad)
 	if err != nil {
 		return nil, fmt.Errorf(`compsig: marshal priv: %w`, err)
 	}
+	out := make([]byte, 0, len(seed)+len(tradBytes))
+	out = append(out, seed...)
+	out = append(out, tradBytes...)
+	return out, nil
+}
+
+// MarshalDraftBinary returns the draft-ietf-jose-pq-composite-sigs-07
+// SerializePrivateKey form: mldsaSeed (32 bytes) || traditionalPriv, where an
+// ECDSA traditionalPriv is a DER ECPrivateKey (51 bytes for P-256, 64 for
+// P-384, section 4.2.2). Ed25519 and Ed448 keys are the same as in
+// MarshalBinary. This is the value written to the JWK "priv" field.
+func (sk *PrivateKey) MarshalDraftBinary() ([]byte, error) {
+	if sk.info.trad.marshalPrivDER == nil {
+		return sk.MarshalBinary()
+	}
+	tradBytes, err := sk.info.trad.marshalPrivDER(sk.trad)
+	if err != nil {
+		return nil, fmt.Errorf(`compsig: marshal priv: %w`, err)
+	}
+	seed := sk.mldsa.Bytes()
 	out := make([]byte, 0, len(seed)+len(tradBytes))
 	out = append(out, seed...)
 	out = append(out, tradBytes...)
@@ -114,8 +157,12 @@ func GenerateKeyWithRand(alg jwa.SignatureAlgorithm, r io.Reader) (*PrivateKey, 
 	return &PrivateKey{info: info, mldsa: mldsaKey, trad: tradPriv}, nil
 }
 
-// NewPrivateKey reconstructs a composite private key from its raw byte form
-// (mldsaSeed || traditionalPriv) for the given algorithm.
+// NewPrivateKey reconstructs a composite private key for the given algorithm
+// from mldsaSeed || traditionalPriv. For ECDSA algorithms traditionalPriv may
+// be either the raw scalar d (the MarshalBinary form) or the draft-07 DER
+// ECPrivateKey (the MarshalDraftBinary form); the total length tells them
+// apart. A DER ECPrivateKey that deviates from the exact draft-07 shape is
+// rejected.
 func NewPrivateKey(alg jwa.SignatureAlgorithm, raw []byte) (*PrivateKey, error) {
 	info, ok := lookupAlgInfo(alg)
 	if !ok {
@@ -126,15 +173,24 @@ func NewPrivateKey(alg jwa.SignatureAlgorithm, raw []byte) (*PrivateKey, error) 
 
 func newPrivateKeyForInfo(info *algInfo, raw []byte) (*PrivateKey, error) {
 	const seedSize = 32
+	parse := info.trad.parsePriv
 	want := seedSize + info.trad.privSize
+	if info.trad.parsePrivDER != nil && len(raw) == seedSize+info.trad.privDERSize {
+		parse = info.trad.parsePrivDER
+		want = len(raw)
+	}
 	if len(raw) != want {
+		if info.trad.parsePrivDER != nil {
+			return nil, fmt.Errorf(`compsig: %s priv length %d, want %d (raw) or %d (ECPrivateKey)`,
+				info.name, len(raw), want, seedSize+info.trad.privDERSize)
+		}
 		return nil, fmt.Errorf(`compsig: %s priv length %d, want %d`, info.name, len(raw), want)
 	}
 	mldsaKey, err := mldsa.NewPrivateKey(info.mldsaParams, raw[:seedSize])
 	if err != nil {
 		return nil, fmt.Errorf(`compsig: %s ml-dsa priv: %w`, info.name, err)
 	}
-	tradKey, err := info.trad.parsePriv(raw[seedSize:])
+	tradKey, err := parse(raw[seedSize:])
 	if err != nil {
 		return nil, err
 	}

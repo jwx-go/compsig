@@ -1,5 +1,6 @@
 // Package compsig provides post-quantum composite signatures for the jwx
-// library, tracking draft-ietf-jose-pq-composite-sigs.
+// library, implementing draft-ietf-jose-pq-composite-sigs-07 (which defers
+// the construction to RFC 10073).
 //
 // Each composite algorithm pairs ML-DSA (FIPS 204) with a traditional
 // signature scheme (ECDSA P-256/P-384, Ed25519, or Ed448). A composite
@@ -11,10 +12,11 @@
 //
 //   - ML-DSA-44-ES256
 //   - ML-DSA-65-ES256
+//   - ML-DSA-65-ES384
 //   - ML-DSA-87-ES384
 //   - ML-DSA-44-Ed25519
-//   - ML-DSA-65-Ed25519
-//   - ML-DSA-87-Ed448
+//   - ML-DSA-65-Ed25519 (deprecated, not in draft-07)
+//   - ML-DSA-87-Ed448 (deprecated, not in draft-07)
 //
 // # Status
 //
@@ -23,9 +25,17 @@
 // draft-ietf-lamps-pq-composite-sigs. JOSE-specific details (algorithm
 // identifiers, JWK shape, pre-hash table) may shift as the draft evolves.
 //
+// # Message representative and legacy verification
+//
+// Both component signatures cover the raw M' = Prefix || Label || 0x00 ||
+// PH(M). compsig v4.0.6 and earlier signed base64url(M') instead, which no
+// other implementation accepts. Use [SetLegacyBase64URLVerification] or
+// [PublicKey.AllowLegacyBase64URL] to keep verifying signatures from those
+// releases. Signing always produces the raw form.
+//
 // # Usage
 //
-// Import for side effects to register all six composite algorithms with jwx:
+// Import for side effects to register all seven composite algorithms with jwx:
 //
 //	import _ "github.com/jwx-go/compsig/v4"
 //
@@ -58,7 +68,7 @@ import (
 )
 
 func init() {
-	// Register the six composite algorithms in jwa.
+	// Register the seven composite algorithms in jwa.
 	for _, info := range compSigAlgs {
 		panicOnRegistrationError(jwa.RegisterSignatureAlgorithm(info.alg))
 		panicOnRegistrationError(jws.RegisterAlgorithmForKeyType(jwa.AKP(), info.alg))

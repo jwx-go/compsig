@@ -1,6 +1,7 @@
 package compsig
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -19,8 +20,8 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwa"
 )
 
-// Prefix is the fixed 32-byte ASCII domain separator defined in
-// draft-ietf-jose-pq-composite-sigs §4.2.
+// Prefix is the fixed 32-byte ASCII domain separator defined in RFC 10073
+// §3.2 and used by draft-ietf-jose-pq-composite-sigs-07 §4.
 const Prefix = "CompositeAlgorithmSignatures2025"
 
 // MLDSA44ES256 returns the ML-DSA-44 + ECDSA P-256 composite signature algorithm identifier.
@@ -29,6 +30,9 @@ func MLDSA44ES256() jwa.SignatureAlgorithm { return algMLDSA44ES256 }
 // MLDSA65ES256 returns the ML-DSA-65 + ECDSA P-256 composite signature algorithm identifier.
 func MLDSA65ES256() jwa.SignatureAlgorithm { return algMLDSA65ES256 }
 
+// MLDSA65ES384 returns the ML-DSA-65 + ECDSA P-384 composite signature algorithm identifier.
+func MLDSA65ES384() jwa.SignatureAlgorithm { return algMLDSA65ES384 }
+
 // MLDSA87ES384 returns the ML-DSA-87 + ECDSA P-384 composite signature algorithm identifier.
 func MLDSA87ES384() jwa.SignatureAlgorithm { return algMLDSA87ES384 }
 
@@ -36,19 +40,33 @@ func MLDSA87ES384() jwa.SignatureAlgorithm { return algMLDSA87ES384 }
 func MLDSA44Ed25519() jwa.SignatureAlgorithm { return algMLDSA44Ed25519 }
 
 // MLDSA65Ed25519 returns the ML-DSA-65 + Ed25519 composite signature algorithm identifier.
+//
+// Deprecated: draft-ietf-jose-pq-composite-sigs-07 does not list
+// ML-DSA-65-Ed25519. It stays registered so that existing callers keep
+// working, but it is not part of the draft and may be removed in a future
+// major version.
 func MLDSA65Ed25519() jwa.SignatureAlgorithm { return algMLDSA65Ed25519 }
 
 // MLDSA87Ed448 returns the ML-DSA-87 + Ed448 composite signature algorithm identifier.
+//
+// Deprecated: draft-ietf-jose-pq-composite-sigs-07 does not list
+// ML-DSA-87-Ed448. It stays registered so that existing callers keep
+// working, but it is not part of the draft and may be removed in a future
+// major version.
 func MLDSA87Ed448() jwa.SignatureAlgorithm { return algMLDSA87Ed448 }
 
 var (
 	algMLDSA44ES256   = jwa.NewSignatureAlgorithm("ML-DSA-44-ES256")
 	algMLDSA65ES256   = jwa.NewSignatureAlgorithm("ML-DSA-65-ES256")
+	algMLDSA65ES384   = jwa.NewSignatureAlgorithm("ML-DSA-65-ES384")
 	algMLDSA87ES384   = jwa.NewSignatureAlgorithm("ML-DSA-87-ES384")
 	algMLDSA44Ed25519 = jwa.NewSignatureAlgorithm("ML-DSA-44-Ed25519")
 	algMLDSA65Ed25519 = jwa.NewSignatureAlgorithm("ML-DSA-65-Ed25519")
 	algMLDSA87Ed448   = jwa.NewSignatureAlgorithm("ML-DSA-87-Ed448")
 )
+
+// mldsaName65 is the pure ML-DSA-65 algorithm name registered by jwx-go/mldsa.
+const mldsaName65 = "ML-DSA-65"
 
 // traditionalOps encapsulates the per-algorithm operations for the "T" half
 // of a composite ML-DSA + T signature.
@@ -59,7 +77,17 @@ var (
 // ignore r.
 type traditionalOps struct {
 	pubSize  int // marshaled public key size
-	privSize int // marshaled private key size
+	privSize int // marshaled private key size (the form MarshalBinary emits)
+
+	// privDERSize, parsePrivDER and marshalPrivDER describe the draft-07
+	// serialization of the traditional private key, which differs from the
+	// raw form for ECDSA (an ECPrivateKey, draft-07 §4.2.2). Variants whose
+	// draft form equals the raw form (Ed25519, Ed448) leave them zero/nil.
+	// newPrivateKeyForInfo accepts both lengths; the JWK "priv" field is
+	// written in the draft form.
+	privDERSize    int
+	parsePrivDER   func(raw []byte) (any, error)
+	marshalPrivDER func(key any) ([]byte, error)
 
 	// sigSize / sigMaxSize gate the trailing component length in
 	// compSigDsig.Verify before dispatching to the inner verifier.
@@ -105,7 +133,7 @@ type algInfo struct {
 	trad         *traditionalOps
 }
 
-// compSigAlgs is the canonical table of all six composite algorithms.
+// compSigAlgs is the canonical table of all seven composite algorithms.
 // Ordered by ML-DSA security level then traditional algorithm for readability.
 var compSigAlgs = []*algInfo{
 	{
@@ -122,13 +150,24 @@ var compSigAlgs = []*algInfo{
 	{
 		name:         "ML-DSA-65-ES256",
 		alg:          algMLDSA65ES256,
-		mldsaAlgName: "ML-DSA-65",
+		mldsaAlgName: mldsaName65,
 		mldsaParams:  mldsa.MLDSA65(),
 		mldsaSigSize: mldsa.MLDSA65().SignatureSize(),
 		mldsaPubSize: mldsa.MLDSA65().PublicKeySize(),
 		label:        []byte("COMPSIG-MLDSA65-ECDSA-P256-SHA512"),
 		prehash:      prehashSHA512,
 		trad:         ecdsaP256Ops,
+	},
+	{
+		name:         "ML-DSA-65-ES384",
+		alg:          algMLDSA65ES384,
+		mldsaAlgName: mldsaName65,
+		mldsaParams:  mldsa.MLDSA65(),
+		mldsaSigSize: mldsa.MLDSA65().SignatureSize(),
+		mldsaPubSize: mldsa.MLDSA65().PublicKeySize(),
+		label:        []byte("COMPSIG-MLDSA65-ECDSA-P384-SHA512"),
+		prehash:      prehashSHA512,
+		trad:         ecdsaP384Ops,
 	},
 	{
 		name:         "ML-DSA-87-ES384",
@@ -155,7 +194,7 @@ var compSigAlgs = []*algInfo{
 	{
 		name:         "ML-DSA-65-Ed25519",
 		alg:          algMLDSA65Ed25519,
-		mldsaAlgName: "ML-DSA-65",
+		mldsaAlgName: mldsaName65,
 		mldsaParams:  mldsa.MLDSA65(),
 		mldsaSigSize: mldsa.MLDSA65().SignatureSize(),
 		mldsaPubSize: mldsa.MLDSA65().PublicKeySize(),
@@ -222,6 +261,7 @@ func prehashSHAKE256_64(msg []byte) []byte {
 var ecdsaP256Ops = &traditionalOps{
 	pubSize:     65, // 0x04 || X(32) || Y(32)
 	privSize:    32, // scalar d (P-256 field size)
+	privDERSize: 51, // ECPrivateKey, draft-07 §4.2.2
 	sigSize:     0,  // variable-length DER
 	sigMaxSize:  72, // SEQUENCE { INTEGER (≤33 bytes) × 2 } per RFC 5912
 	generate:    func(r io.Reader) (any, any, error) { return generateECDSA(elliptic.P256(), r) },
@@ -231,12 +271,20 @@ var ecdsaP256Ops = &traditionalOps{
 	marshalPub:  marshalECDSAPub,
 	publicFrom:  ecdsaPublicFrom,
 	sign:        ecdsaDERSigner(crypto.SHA256),
-	verify:      ecdsaDERVerifier(crypto.SHA256),
+
+	parsePrivDER: func(raw []byte) (any, error) {
+		return parseECDSAPrivDER(elliptic.P256(), p256ECPrivateKeyBefore, p256ECPrivateKeyAfter, raw)
+	},
+	marshalPrivDER: func(key any) ([]byte, error) {
+		return marshalECDSAPrivDER(p256ECPrivateKeyBefore, p256ECPrivateKeyAfter, key)
+	},
+	verify: ecdsaDERVerifier(crypto.SHA256),
 }
 
 var ecdsaP384Ops = &traditionalOps{
 	pubSize:     97,  // 0x04 || X(48) || Y(48)
 	privSize:    48,  // scalar d (P-384 field size)
+	privDERSize: 64,  // ECPrivateKey, draft-07 §4.2.2
 	sigSize:     0,   // variable-length DER
 	sigMaxSize:  104, // SEQUENCE { INTEGER (≤49 bytes) × 2 } per RFC 5912
 	generate:    func(r io.Reader) (any, any, error) { return generateECDSA(elliptic.P384(), r) },
@@ -246,7 +294,14 @@ var ecdsaP384Ops = &traditionalOps{
 	marshalPub:  marshalECDSAPub,
 	publicFrom:  ecdsaPublicFrom,
 	sign:        ecdsaDERSigner(crypto.SHA384),
-	verify:      ecdsaDERVerifier(crypto.SHA384),
+
+	parsePrivDER: func(raw []byte) (any, error) {
+		return parseECDSAPrivDER(elliptic.P384(), p384ECPrivateKeyBefore, p384ECPrivateKeyAfter, raw)
+	},
+	marshalPrivDER: func(key any) ([]byte, error) {
+		return marshalECDSAPrivDER(p384ECPrivateKeyBefore, p384ECPrivateKeyAfter, key)
+	},
+	verify: ecdsaDERVerifier(crypto.SHA384),
 }
 
 func ecdsaDERSigner(h crypto.Hash) func(priv any, mPrime []byte, r io.Reader) ([]byte, error) {
@@ -286,6 +341,38 @@ func parseECDSAPriv(curve elliptic.Curve, raw []byte) (any, error) {
 		return nil, fmt.Errorf(`compsig: parse ecdsa priv: %w`, err)
 	}
 	return sk, nil
+}
+
+// Fixed byte sequences around d in a draft-07 ECPrivateKey (Table 3). The
+// publicKey field is never present and the curve OID always is.
+var (
+	p256ECPrivateKeyBefore = []byte{0x30, 0x31, 0x02, 0x01, 0x01, 0x04, 0x20}
+	p256ECPrivateKeyAfter  = []byte{0xA0, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07}
+	p384ECPrivateKeyBefore = []byte{0x30, 0x3E, 0x02, 0x01, 0x01, 0x04, 0x30}
+	p384ECPrivateKeyAfter  = []byte{0xA0, 0x07, 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22}
+)
+
+// parseECDSAPrivDER decodes the draft-07 ECPrivateKey form. Anything that
+// does not have exactly the Table 3 shape is rejected, as the draft requires.
+func parseECDSAPrivDER(curve elliptic.Curve, before, after, raw []byte) (any, error) {
+	dLen := (curve.Params().BitSize + 7) / 8
+	if len(raw) != len(before)+dLen+len(after) ||
+		!bytes.Equal(raw[:len(before)], before) ||
+		!bytes.Equal(raw[len(before)+dLen:], after) {
+		return nil, errors.New(`compsig: ecdsa priv is not a draft-07 ECPrivateKey`)
+	}
+	return parseECDSAPriv(curve, raw[len(before):len(before)+dLen])
+}
+
+func marshalECDSAPrivDER(before, after []byte, key any) ([]byte, error) {
+	d, err := marshalECDSAPriv(key)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, len(before)+len(d)+len(after))
+	out = append(out, before...)
+	out = append(out, d...)
+	return append(out, after...), nil
 }
 
 func parseECDSAPub(curve elliptic.Curve, raw []byte) (any, error) {

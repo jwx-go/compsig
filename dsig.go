@@ -25,11 +25,16 @@ func (d *compSigDsig) Sign(key any, payload []byte, r io.Reader) ([]byte, error)
 		return nil, err
 	}
 
-	mPrime := composeMessage(d.info, payload)
+	return d.signComponents(sk, composeMessage(d.info, payload), r)
+}
 
+// signComponents signs mPrime with both components and concatenates the
+// signatures. It is separate from Sign so tests can produce signatures over
+// the legacy message form.
+func (d *compSigDsig) signComponents(sk *PrivateKey, mPrime []byte, r io.Reader) ([]byte, error) {
 	// ML-DSA component: dispatch through jwsbb.SignWithOpts so that whichever
 	// implementation is registered receives ctx=Label, as required by
-	// draft-ietf-jose-pq-composite-sigs §4.2 step 3. The plain jwsbb.Sign path
+	// RFC 10073 §3.2 (draft-ietf-jose-pq-composite-sigs-07 §4). The plain jwsbb.Sign path
 	// carries no opts, hard-codes ctx="", and would silently produce
 	// signatures that no spec-compliant implementation accepts.
 	//
@@ -70,7 +75,6 @@ func (d *compSigDsig) Verify(key any, payload, signature []byte) error {
 		return fmt.Errorf(`compsig: signature length %d shorter than ml-dsa minimum %d`, len(signature), d.info.mldsaSigSize)
 	}
 
-	mPrime := composeMessage(d.info, payload)
 	mldsaSig := signature[:d.info.mldsaSigSize]
 	tradSig := signature[d.info.mldsaSigSize:]
 
@@ -94,6 +98,23 @@ func (d *compSigDsig) Verify(key any, payload, signature []byte) error {
 		}
 	}
 
+	err = d.verifyComponents(pk, composeMessage(d.info, payload), mldsaSig, tradSig)
+	if err == nil {
+		return nil
+	}
+	if !pk.legacyBase64URL && !legacyBase64URLVerification.Load() {
+		return err
+	}
+	// Opt-in: signatures from compsig in v4.0.x and earlier cover base64url(M'). The
+	// raw error is the one reported, since raw M' is the conformant form.
+	if legacyErr := d.verifyComponents(pk, composeLegacyMessage(d.info, payload), mldsaSig, tradSig); legacyErr != nil {
+		return err
+	}
+	return nil
+}
+
+// verifyComponents checks both component signatures over mPrime.
+func (d *compSigDsig) verifyComponents(pk *PublicKey, mPrime, mldsaSig, tradSig []byte) error {
 	// Same ctx=Label as Sign — see Sign for the rationale.
 	mldsaKey, mldsaOpts, err := mldsaVerifyInput(pk.mldsa, d.info.mldsaAlgName, string(d.info.label))
 	if err != nil {

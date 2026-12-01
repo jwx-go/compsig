@@ -16,6 +16,7 @@ func allAlgs() []jwa.SignatureAlgorithm {
 	return []jwa.SignatureAlgorithm{
 		compsig.MLDSA44ES256(),
 		compsig.MLDSA65ES256(),
+		compsig.MLDSA65ES384(),
 		compsig.MLDSA87ES384(),
 		compsig.MLDSA44Ed25519(),
 		compsig.MLDSA65Ed25519(),
