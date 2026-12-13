@@ -6,8 +6,8 @@ github.com/jwx-go/ed448/v4 v4.0.5 h1:d3iZXIgEuf13VTPGq7zzDLs3+8P8M/J+oaABoJjgHkw
 github.com/jwx-go/ed448/v4 v4.0.5/go.mod h1:3EmyRyDWQMZZoB8dDnov6FUxI3QQE2rMtjTmclIj2kQ=
 github.com/jwx-go/mldsa/v4 v4.0.6 h1:Yg5WlejIr/dX7kGQRJPxcYNfPeRoXg6P0Z2Dryb6bms=
 github.com/jwx-go/mldsa/v4 v4.0.6/go.mod h1:mNr0PNtthUfSndmJiw2lJoGUaDyv6ykj/P4LVsQLg7M=
-github.com/lestrrat-go/dsig v1.4.0 h1:g7LUjK8cT74A5DzBXJI5HzsJuLhoYN0Wzj4nuOMIrH8=
-github.com/lestrrat-go/dsig v1.4.0/go.mod h1:I8Nddg/vN2cUl/h8N7SRRApLnNNeyZPIqLYpvpOtGGo=
+github.com/lestrrat-go/dsig v1.5.0 h1:LH1PTowBMbEsPHqEiBoELCvzpnnL35S+CNKC/2D0mF8=
+github.com/lestrrat-go/dsig v1.5.0/go.mod h1:bewaRWYa6Rb68eTvMbJQl88t7loWCZ2/nPMnGRQYmsg=
 github.com/lestrrat-go/dsig-circl-ed448 v1.0.0 h1:VijftNGJryFdDVhmrLMhxdKCRPK0VLGLJOy0C3i/Gso=
 github.com/lestrrat-go/dsig-circl-ed448 v1.0.0/go.mod h1:qhO/4wWfOPXbIB8rtbwUf4MA6SnTADBRZI1iZaWYj1Y=
 github.com/lestrrat-go/jwx/v4 v4.7.1 h1:PbcIRSre0FNO1jtaLR4Xhi5hJqKKLRk+HLDHX3qLyUA=
