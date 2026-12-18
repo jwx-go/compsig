@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	compsig "github.com/jwx-go/compsig/v4"
@@ -59,4 +60,16 @@ func TestLegacyV406ProducerArtifact(t *testing.T) {
 	got, err = jws.Verify([]byte(figure.Compact), jws.WithKey(alg, exported))
 	require.NoError(t, err)
 	require.Equal(t, figure.Payload, string(got))
+
+	parts := strings.Split(figure.Compact, ".")
+	require.Len(t, parts, 3)
+	tamperedPayload := []byte(parts[1])
+	if tamperedPayload[0] == 'A' {
+		tamperedPayload[0] = 'B'
+	} else {
+		tamperedPayload[0] = 'A'
+	}
+	tampered := parts[0] + "." + string(tamperedPayload) + "." + parts[2]
+	_, err = jws.Verify([]byte(tampered), jws.WithKey(alg, exported))
+	require.Error(t, err, "legacy opt-in must still reject a changed payload")
 }
