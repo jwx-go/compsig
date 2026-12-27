@@ -8,7 +8,7 @@ require (
 	github.com/jwx-go/ed448/v4 v4.0.5
 	github.com/jwx-go/mldsa/v4 v4.0.6
 	github.com/lestrrat-go/dsig v1.5.0
-	github.com/lestrrat-go/jwx/v4 v4.7.2
+	github.com/lestrrat-go/jwx/v4 v4.8.0
 	github.com/stretchr/testify v1.12.1
 )
 
